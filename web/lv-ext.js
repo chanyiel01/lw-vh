@@ -1,7 +1,7 @@
 /* lewei-vh 前端扩展：加载在原系统 wb-core.js 之后。
    - 新增「我的工作台」(#/home) 与「风险机遇中心」(#/risk) 两个页面；
    - 风险机遇的所有处理动作，直接嵌入原系统的处理面板 MODS.ro（同一套业务逻辑和接口）；
-   - 左侧导航：分组可折叠、快速查找。
+   - 左侧导航：分组常显、快速查找。
    原系统所有页面、接口、权限判断保持不变。 */
 (function () {
   'use strict';
@@ -174,12 +174,8 @@
     const nav = document.getElementById('tabs');
     if (!nav || nav.dataset.lv) return;
     nav.dataset.lv = '1';
-    let fold = {};
-    try { fold = JSON.parse(localStorage.getItem('lv-fold') || '{}'); } catch (e) { fold = {}; }
     const groups = [...nav.querySelectorAll('.side-g')];
     const items = (g) => { const out = []; let n = g.nextElementSibling; while (n && !n.classList.contains('side-g')) { if (n.tagName === 'A') out.push(n); n = n.nextElementSibling; } return out; };
-    const apply = () => groups.forEach((g) => { const f = !!fold[g.textContent]; g.classList.toggle('lv-fold', f); items(g).forEach((a) => a.classList.toggle('lv-hide', f && !a.classList.contains('on'))); });
-    groups.forEach((g) => (g.onclick = () => { fold[g.textContent] = !fold[g.textContent]; try { localStorage.setItem('lv-fold', JSON.stringify(fold)); } catch (e) { /* ignore */ } apply(); }));
     const box = document.createElement('div');
     box.className = 'lv-find';
     box.innerHTML = '<input placeholder="找功能…（如 定价、广告、库存）">';
@@ -187,12 +183,10 @@
     const inp = box.querySelector('input');
     inp.oninput = () => {
       const v = inp.value.trim();
-      if (!v) { apply(); groups.forEach((g) => (g.style.opacity = '')); return; }
+      if (!v) { nav.querySelectorAll('a').forEach((a) => a.classList.remove('lv-hide')); groups.forEach((g) => (g.style.opacity = '')); return; }
       groups.forEach((g) => { const hit = items(g).filter((a) => a.textContent.includes(v)); items(g).forEach((a) => a.classList.toggle('lv-hide', !a.textContent.includes(v))); g.style.opacity = hit.length ? '' : '.35'; });
     };
     inp.onkeydown = (e) => { if (e.key === 'Enter') { const a = [...nav.querySelectorAll('a[data-k]')].find((x) => !x.classList.contains('lv-hide') && x.style.display !== 'none'); if (a) { location.hash = a.getAttribute('href'); inp.value = ''; inp.oninput(); } } };
-    apply();
-    window.addEventListener('hashchange', () => setTimeout(apply, 0));
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sideEnhance); else sideEnhance();
 }());
