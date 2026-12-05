@@ -1,0 +1,8 @@
+config.json
+lewei.json
+data/
+bin/
+.venv/
+rust/lewei_core/target/
+__pycache__/
+*.pyc

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>宠物线业务系统 · lewei-vh</title>
+<link rel="stylesheet" href="/app.css?v=1">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/home"><i>宠</i>宠物线业务系统<span class="ver">lewei-vh</span></a>
+  <label class="search"><input id="q" placeholder="输入父SKU 回车，打开单品全貌（如 CWC2331BCP）"></label>
+  <div class="sp"></div>
+  <span class="pill" id="asof">数据至 —</span>
+  <span class="pill" id="who">未登录</span>
+  <button class="pill btn-link" id="logout" hidden>退出</button>
+</header>
+<div class="shell">
+  <nav class="side" id="nav" hidden>
+    <div class="g">我的</div><a href="#/home" data-k="home">工作台</a>
+    <div class="g">经营</div><a href="#/board" data-k="board">经营看板</a><a href="#/risk" data-k="risk">风险机遇</a>
+    <div class="g">产品</div><a href="#/pricing" data-k="pricing">定价</a><a href="#/sku" data-k="sku">单品全貌</a>
+    <div class="g">计划</div><a href="#/plan" data-k="plan">计划与绩效</a>
+    <div class="g">系统</div><a href="#/system" data-k="system">运行状态</a>
+  </nav>
+  <main class="main" id="app"><div class="empty">加载中…</div></main>
+</div>
+<div id="toasts"></div>
+<script src="/app.js?v=1"></script>
+</body>
+</html>

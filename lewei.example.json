@@ -1,0 +1,6 @@
+{
+  "port": 8888,
+  "allow_write": false,
+  "old_root": "",
+  "cache_seconds": 60
+}
