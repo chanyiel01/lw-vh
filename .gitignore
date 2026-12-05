@@ -3,6 +3,7 @@ lewei.json
 data/
 bin/
 .venv/
+engine/
 rust/lewei_core/target/
 __pycache__/
 *.pyc

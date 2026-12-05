@@ -6,6 +6,8 @@ title lewei-vh  :8888
 set "PYTHONDONTWRITEBYTECODE=1"
 set "PYTHONUTF8=1"
 if not exist data mkdir data
+rem 清理 1.0 版遗留的前端文件（lewei-vh 自己的文件，2.0 起不再使用）
+for %%F in (web\index.html web\app.js web\app.css data\lv_patches.json) do if exist "%%F" del /q "%%F"
 
 echo ==================================================
 echo   lewei-vh  一键启动   端口 8888
@@ -28,44 +30,36 @@ if not exist "config.json" (
 )
 :cfg_ok
 
-rem ---------- 2. 选择 Python：本目录 .venv → 新建 .venv → 原系统 venv（只读使用） ----------
+rem ---------- 2. 选择 Python：优先用原系统的运行环境（依赖最全，含 Rust 模块 erp_rs；只运行，不写入） ----------
+set "CHK=import psycopg2, openpyxl, flask"
 set "PY="
-if exist ".venv\Scripts\python.exe" set "PY=%~dp0.venv\Scripts\python.exe"
-if defined PY goto :py_check
+for %%P in ("%~dp0..\erp8888.20261121\.venv\Scripts\python.exe" "%USERPROFILE%\Desktop\8888\erp8888.20261121\.venv\Scripts\python.exe" "F:\vh.system\erp8888.20261121\.venv\Scripts\python.exe" "%PY8888%" "F:\vh.system\sales\.venv\Scripts\python.exe" "%~dp0.venv\Scripts\python.exe") do (
+  if not defined PY if exist "%%~P" (
+    "%%~P" -c "%CHK%" >nul 2>nul && set "PY=%%~P"
+  )
+)
+if defined PY goto :py_ok
+echo [2/5] 没找到现成的运行环境，在本目录创建 .venv 并安装依赖（需要联网，只需一次）...
 set "SYS="
 where py >nul 2>nul && set "SYS=py -3"
 if not defined SYS ( where python >nul 2>nul && set "SYS=python" )
-if defined SYS (
-  echo [2/5] 首次运行：在本目录创建 .venv ...
-  %SYS% -m venv .venv >nul 2>nul
-  if exist ".venv\Scripts\python.exe" set "PY=%~dp0.venv\Scripts\python.exe"
-)
-:py_check
-if defined PY (
-  "%PY%" -c "import psycopg2" >nul 2>nul
-  if errorlevel 1 (
-    echo [2/5] 安装 psycopg2-binary 到本目录 .venv ...
-    "%PY%" -m pip install -q --disable-pip-version-check -r requirements.txt
-    "%PY%" -c "import psycopg2" >nul 2>nul
-    if errorlevel 1 set "PY="
-  )
-)
-if not defined PY (
-  for %%D in ("%~dp0..\erp8888.20261121" "%USERPROFILE%\Desktop\8888\erp8888.20261121" "F:\vh.system\erp8888.20261121") do (
-    if not defined PY if exist "%%~D\.venv\Scripts\python.exe" (
-      "%%~D\.venv\Scripts\python.exe" -c "import psycopg2" >nul 2>nul && set "PY=%%~D\.venv\Scripts\python.exe"
-    )
-  )
-  if defined PY echo [2/5] 借用原系统的 Python 环境运行（只运行，不写入原目录）
-)
-if not defined PY (
-  echo [错误] 没有可用的 Python + psycopg2。请安装 Python 3.9+ 后重试，或联网让本脚本自动安装依赖。
+if not defined SYS (
+  echo [错误] 没有安装 Python 3.9+。请先安装：https://www.python.org/downloads/
   pause
   exit /b 1
 )
+if not exist ".venv\Scripts\python.exe" %SYS% -m venv .venv
+".venv\Scripts\python.exe" -m pip install -q --disable-pip-version-check -r requirements.txt
+".venv\Scripts\python.exe" -c "%CHK%" >nul 2>nul && set "PY=%~dp0.venv\Scripts\python.exe"
+if not defined PY (
+  echo [错误] 依赖安装失败，请检查网络后重试。
+  pause
+  exit /b 1
+)
+:py_ok
 echo [2/5] Python：%PY%
 
-rem ---------- 3. Rust 内核：有 cargo 就离线编译（失败不影响启动，会用 Python 算法） ----------
+rem ---------- 3. lewei-vh 自己的 Rust 小内核（可选）：有 cargo 就离线编译；没有就用 Python 算法 ----------
 if exist "bin\lewei_core.exe" (
   echo [3/5] Rust 内核已就绪
   goto :rust_ok
@@ -110,7 +104,7 @@ if not errorlevel 1 (
 echo [4/5] 端口 %PORT% 空闲
 
 rem ---------- 5. 启动并打开浏览器 ----------
-echo [5/5] 启动中... 浏览器会自动打开 http://127.0.0.1:%PORT%
+echo [5/5] 同步原系统代码并启动... 浏览器会自动打开 http://127.0.0.1:%PORT%
 echo        关闭本窗口 = 停止服务
 start "" /b cmd /c "timeout /t 3 >nul & start "" http://127.0.0.1:%PORT%"
 "%PY%" run.py

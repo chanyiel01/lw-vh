@@ -1,6 +1,6 @@
 """配置：
 - config.json：第一次启动时从原系统文件夹复制一份（只读复制，原文件夹不做任何改动）；之后本程序只读不写。
-- lewei.json：本应用自己的设置（端口、是否允许写回业务表等），不存在时自动生成。
+- lewei.json：本应用自己的设置（端口、原系统文件夹），不存在时自动生成。
 """
 import json
 import shutil
@@ -11,7 +11,6 @@ CONFIG = ROOT / "config.json"
 SETTINGS = ROOT / "lewei.json"
 DEFAULTS = {
     "port": 8888,
-    "allow_write": False,          # False = 风险机遇等操作只记在本应用 data/ 下（演示），不写 t_ro_case
     "old_root": "",                # 原系统文件夹（留空自动找）
     "cache_seconds": 60,
 }

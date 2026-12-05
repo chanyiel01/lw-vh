@@ -1,66 +1,38 @@
-"""登录：读原系统 t_perm_user（同一套账号密码，PBKDF2 校验与原系统一致），只读；会话存在本进程内存。"""
-import hashlib
-import hmac
+"""用户：直接用原系统的登录会话（t_perm_session），lewei-vh 不再单独登录。
+把原系统的用户补上兼任角色（extra_roles），得到岗位（运营/企划/店长/经理/广告）。"""
 import json
-import secrets
 import threading
 import time
 
 from . import db
 
-_S = {}
-_L = threading.Lock()
-TTL = 12 * 3600
 ROLE_DUTY = {"operator": "op", "pm": "pm", "shop": "shop", "manager": "mgr", "ad": "ad"}
+_C = {}
+_L = threading.Lock()
 
 
-def _check(pw, stored):
+def from_engine(u):
+    """u：原系统 perm8888.current_user() 的结果 → lewei-vh 用户 dict（60 秒缓存）。"""
+    if not u:
+        return None
+    uid = u.get("id")
+    with _L:
+        hit = _C.get(uid)
+        if hit and time.time() - hit[1] < 60:
+            return hit[0]
+    extra = []
     try:
-        salt, h = str(stored).split("$", 1)
+        r = db.one("SELECT extra_roles FROM t_perm_user WHERE id=%s", (uid,)) if "extra_roles" in db.cols("t_perm_user") else None
+        extra = (r or {}).get("extra_roles") or []
+        if isinstance(extra, str):
+            extra = json.loads(extra or "[]")
     except Exception:  # noqa: BLE001
-        return False
-    calc = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt.encode("utf-8"), 100_000).hex()
-    return hmac.compare_digest(calc, h)
-
-
-def login(username, pw):
-    if not db.has("t_perm_user"):
-        return None, "数据库里没有 t_perm_user（原系统的用户表）"
-    r = db.one("""SELECT u.id, u.username, coalesce(nullif(u.name,''), u.username) AS name, u.password_hash, u.is_active,
-                         coalesce(r.code,'') AS role, u.extra_roles
-                  FROM t_perm_user u LEFT JOIN t_perm_role r ON r.id = u.role_id WHERE u.username=%s""", (username.strip(),))
-    if not r or not r["is_active"] or not _check(pw, r["password_hash"] or ""):
-        return None, "用户名或密码不对"
-    extra = r["extra_roles"]
-    if isinstance(extra, str):
-        try:
-            extra = json.loads(extra)
-        except Exception:  # noqa: BLE001
-            extra = []
-    extra = [x for x in (extra or []) if isinstance(x, str)]
-    codes = [r["role"]] + extra
-    duties = {ROLE_DUTY[c] for c in codes if c in ROLE_DUTY}
-    role = "admin" if "admin" in codes else ("manager" if "manager" in codes else (r["role"] or "operator"))
-    u = {"id": r["id"], "username": r["username"], "name": r["name"], "role": role, "codes": codes, "duties": duties,
-         "all": role in ("admin", "manager")}
-    tok = secrets.token_urlsafe(24)
+        extra = []
+    codes = [u.get("role_code") or ""] + [x for x in extra if isinstance(x, str)]
+    role = "admin" if "admin" in codes else ("manager" if "manager" in codes else (u.get("role_code") or "operator"))
+    out = {"id": uid, "username": u.get("username"), "name": u.get("name") or u.get("username"), "role": role,
+           "role_name": u.get("role_name") or "", "codes": codes,
+           "duties": {ROLE_DUTY[c] for c in codes if c in ROLE_DUTY}, "all": role in ("admin", "manager")}
     with _L:
-        _S[tok] = (u, time.time())
-    return tok, u
-
-
-def user(tok):
-    with _L:
-        hit = _S.get(tok or "")
-        if not hit:
-            return None
-        if time.time() - hit[1] > TTL:
-            _S.pop(tok, None)
-            return None
-        _S[tok] = (hit[0], time.time())
-        return hit[0]
-
-
-def logout(tok):
-    with _L:
-        _S.pop(tok or "", None)
+        _C[uid] = (out, time.time())
+    return out

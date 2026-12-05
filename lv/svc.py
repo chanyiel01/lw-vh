@@ -1,5 +1,5 @@
-"""业务接口。全部只读查询原数据库；风险机遇操作默认只记在本应用 data/lv_patches.json（演示模式），
-lewei.json 里 allow_write=true 时才写回 t_ro_case（只改状态 / 留痕 / 处理人字段）。"""
+"""lewei-vh 自己的汇总接口（只读）：我的工作台待办、风险机遇中心看板与全量详情。
+所有写操作（提交 / 审核 / 忽略 / 关闭 …）都走原系统的接口和业务逻辑，这里不写任何业务表。"""
 import json
 import threading
 import time
@@ -210,10 +210,7 @@ def board_months(u, months=3):
 
 # ------------------------------------------------------------------ 风险机遇
 def _patches():
-    try:
-        return json.loads(PATCH_FILE.read_text(encoding="utf-8")) if PATCH_FILE.exists() else {}
-    except Exception:  # noqa: BLE001
-        return {}
+    return {}
 
 
 def _apply_patch(c, pt):
@@ -295,7 +292,8 @@ def risk_cases(u, recent_days=14):
                     "kind_name": k[1], "typ": k[0], "sev": sev, "level": c.get("level") or 1, "status": c.get("status"),
                     "status_cn": ST_CN.get(c.get("status"), c.get("status")), "obj": _obj(c.get("child")), "brief": _brief(c.get("kind"), m),
                     "hold": _holder(c.get("site"), c.get("parentsku"), c.get("status")), "created_at": c.get("created_at"),
-                    "age_h": round(age, 1), "demo": bool(c.get("_demo"))})
+                    "age_h": round(age, 1), "demo": False,
+                    "mine": bool(ST_DUTY.get(c.get("status")) and ST_DUTY.get(c.get("status")) in scope.duties(u, c.get("site"), c.get("parentsku")))})
     order = {i: s for i, s in rustcore.rank([(c["id"], SEV_W.get(c["sev"], 1), c["level"], c["age_h"], 0) for c in out])}
     for c in out:
         c["score"] = order.get(str(c["id"]), 0)
@@ -335,61 +333,7 @@ def risk_detail(u, cid):
         "plc": (db.safe("SELECT status FROM t_plc_plan WHERE site=%s AND upper(parentsku)=%s ORDER BY id DESC LIMIT 1", (site, p), table="t_plc_plan") or [{"status": ""}])[0]["status"],
         "people": (scope.pairs().get((site, p)) or {}).get("roles") or {},
     }
-    duties = scope.duties(u, site, p)
-    acts = [{"key": key, "name": a[3]} for key, a in ACTIONS.items() if c.get("status") in a[0] and (a[2] in duties or u["role"] == "admin")]
-    if c.get("status") == "queued" and not C.settings().get("allow_write"):
-        acts.append({"key": "matched", "name": "（演示）ERP 队列已匹配"})
-    return {"case": c, "rel": rel, "actions": acts, "write": bool(C.settings().get("allow_write"))}
-
-
-def risk_act(u, cid, key, note=""):
-    det = risk_detail(u, cid)
-    if det.get("error"):
-        return det
-    c = det["case"]
-    if key == "matched" and c.get("status") == "queued":
-        a = (("queued",), "matched", "op", "ERP 队列已匹配", "价格队列匹配成功，待店长关闭")
-    else:
-        a = ACTIONS.get(key)
-        if not a or key not in {x["key"] for x in det["actions"]}:
-            return {"error": "当前状态或你的岗位不能做这个操作"}
-    to, who = a[1], u["name"]
-    nowt = datetime.now().strftime("%Y-%m-%d %H:%M")
-    entry = {"at": nowt, "by": who, "act": a[4], "note": note or ""}
-    fields = {"status": to, "updated_at": datetime.now().isoformat(timespec="seconds")}
-    if key == "submit":
-        fields.update(submitted_by=who, submitted_at=fields["updated_at"])
-    elif key in ("approve", "reject"):
-        fields.update(reviewed_by=who, reviewed_at=fields["updated_at"], review_note=note or None)
-    elif key == "ignore":
-        fields.update(ignore_by=who, ignore_reason=note or "与实际不符", prev_status=c.get("status"))
-    elif key in ("ignore_ok", "close", "resolved_close"):
-        fields.update(closed_by=who, closed_at=fields["updated_at"], close_note=note or a[4])
-    elif key == "ignore_no":
-        fields["status"] = c.get("prev_status") or "open"
-    elif key == "queued":
-        fields.update(queued_by=who, queued_at=fields["updated_at"])
-    if C.settings().get("allow_write"):
-        cs = db.cols("t_ro_case")
-        cur = db.one("SELECT log FROM t_ro_case WHERE id=%s", (int(cid),)) or {}
-        log = J(cur.get("log")) if cur.get("log") else []
-        log = (log if isinstance(log, list) else []) + [entry]
-        sets, args = ["log=%s"], [json.dumps(log, ensure_ascii=False)]
-        for k2, v in fields.items():
-            if k2 in cs:
-                sets.append("%s=%%s" % k2)
-                args.append(v)
-        db.q("UPDATE t_ro_case SET %s WHERE id=%%s" % ", ".join(sets), args + [int(cid)])
-    else:
-        with _PL:
-            pt = _patches()
-            p = pt.setdefault(str(cid), {"fields": {}, "log": []})
-            p["fields"].update(fields)
-            p["log"].append(entry)
-            PATCH_FILE.parent.mkdir(exist_ok=True)
-            PATCH_FILE.write_text(json.dumps(pt, ensure_ascii=False, indent=1), encoding="utf-8")
-    clear_cache()
-    return {"ok": True, "status": fields["status"], "status_cn": ST_CN.get(fields["status"]), "write": bool(C.settings().get("allow_write"))}
+    return {"case": c, "rel": rel}
 
 
 # ------------------------------------------------------------------ 工作台
@@ -420,49 +364,49 @@ def home(u):
             if not scope.visible(u, r["site"], p):
                 continue
             if r["status"] == "submitted" and mine(r["site"], p, "shop"):
-                add(tab="review", mod="广告需求", title="广告需求待审核：%s" % p, sub="运营 %s · %s" % (r["creator"] or "", (r["note"] or "")[:40]), age=_age(r["created_at"]), sev=2, level=1, link="#/sku/%s/%s" % (r["site"], p))
+                add(tab="review", mod="广告需求", title="广告需求待审核：%s" % p, sub="运营 %s · %s" % (r["creator"] or "", (r["note"] or "")[:40]), age=_age(r["created_at"]), sev=2, level=1, link="#/adreq")
             if r["status"] == "approved" and mine(r["site"], p, "ad"):
-                add(tab="todo", mod="广告需求", title="广告需求待执行：%s" % p, sub="店长已通过", age=_age(r["created_at"]), sev=2, level=1, link="#/sku/%s/%s" % (r["site"], p))
+                add(tab="todo", mod="广告需求", title="广告需求待执行：%s" % p, sub="店长已通过", age=_age(r["created_at"]), sev=2, level=1, link="#/adreq")
             if r["creator"] in me:
-                add(tab="flow", mod="广告需求", title="我提交的广告需求：%s" % p, sub="当前：%s" % ("待店长审核" if r["status"] == "submitted" else "待广告执行"), age=_age(r["created_at"]), sev=1, level=1, link="#/sku/%s/%s" % (r["site"], p))
+                add(tab="flow", mod="广告需求", title="我提交的广告需求：%s" % p, sub="当前：%s" % ("待店长审核" if r["status"] == "submitted" else "待广告执行"), age=_age(r["created_at"]), sev=1, level=1, link="#/adreq")
         for r in db.safe("SELECT id, site, parentsku, status, created_by, submitted_at, reviewed_by, review_note FROM t_plc_plan WHERE status IN ('pending','rejected') ORDER BY id DESC LIMIT 200", table="t_plc_plan"):
             p = str(r["parentsku"] or "").upper()
             if r["status"] == "pending" and (u["role"] in ("admin", "manager")):
-                add(tab="review", mod="企划定价", title="企划定价待审核：%s %s" % (r["site"], p), sub="企划 %s 提交" % (r["created_by"] or ""), age=_age(r["submitted_at"]), sev=3, level=1, link="#/pricing")
+                add(tab="review", mod="企划定价", title="企划定价待审核：%s %s" % (r["site"], p), sub="企划 %s 提交" % (r["created_by"] or ""), age=_age(r["submitted_at"]), sev=3, level=1, link="#/plc")
             if r["status"] == "rejected" and r["created_by"] in me:
-                add(tab="todo", mod="企划定价", title="方案被驳回：%s %s" % (r["site"], p), sub=r["review_note"] or "", age=_age(r["submitted_at"]), sev=3, level=1, link="#/pricing")
+                add(tab="todo", mod="企划定价", title="方案被驳回：%s %s" % (r["site"], p), sub=r["review_note"] or "", age=_age(r["submitted_at"]), sev=3, level=1, link="#/plc")
             if r["status"] == "pending" and r["created_by"] in me:
-                add(tab="flow", mod="企划定价", title="我提交的方案：%s %s" % (r["site"], p), sub="等经理审核", age=_age(r["submitted_at"]), sev=1, level=1, link="#/pricing")
+                add(tab="flow", mod="企划定价", title="我提交的方案：%s %s" % (r["site"], p), sub="等经理审核", age=_age(r["submitted_at"]), sev=1, level=1, link="#/plc")
         for r in db.safe("SELECT id, site, parentsku, month, operator, status, margin FROM t_wb_sales_target WHERE status='pending_mgr' ORDER BY id DESC LIMIT 200", table="t_wb_sales_target"):
             if u["role"] in ("admin", "manager"):
-                add(tab="review", mod="月度计划", title="%s 目标待审核：%s" % (r["month"], r["parentsku"]), sub="运营 %s · 目标利润率 %s" % (r["operator"] or "", "—" if r["margin"] is None else "%.1f%%" % (f(r["margin"]) * 100)), age=0, sev=3, level=1, link="#/plan")
+                add(tab="review", mod="月度计划", title="%s 目标待审核：%s" % (r["month"], r["parentsku"]), sub="运营 %s · 目标利润率 %s" % (r["operator"] or "", "—" if r["margin"] is None else "%.1f%%" % (f(r["margin"]) * 100)), age=0, sev=3, level=1, link="#/mplan")
         for r in db.safe("SELECT id, site, parentsku, month, operator, status FROM t_wb_sales_plan WHERE status IN ('submitted','draft','new','rejected') ORDER BY id DESC LIMIT 300", table="t_wb_sales_plan"):
             p = str(r["parentsku"] or "").upper()
             if r["status"] == "submitted" and mine(r["site"], p, "shop"):
-                add(tab="review", mod="月度计划", title="%s 子SKU 计划待审核：%s" % (r["month"], p), sub="运营 %s" % (r["operator"] or ""), age=0, sev=2, level=1, link="#/plan")
+                add(tab="review", mod="月度计划", title="%s 子SKU 计划待审核：%s" % (r["month"], p), sub="运营 %s" % (r["operator"] or ""), age=0, sev=2, level=1, link="#/mplan")
             elif r["status"] in ("draft", "new", "rejected") and r["operator"] in me:
-                add(tab="todo", mod="月度计划", title="%s 子SKU 计划未提交：%s" % (r["month"], p), sub="状态：%s" % r["status"], age=0, sev=2, level=1, link="#/plan")
+                add(tab="todo", mod="月度计划", title="%s 子SKU 计划未提交：%s" % (r["month"], p), sub="状态：%s" % r["status"], age=0, sev=2, level=1, link="#/mplan")
         for r in db.safe("SELECT site, upper(parentsku) AS p, count(*) AS n, min(created_at) AS t FROM t_lp_alert WHERE status='open' GROUP BY 1,2", table="t_lp_alert"):
             if scope.visible(u, r["site"], r["p"]) and mine(r["site"], r["p"], "op"):
-                add(tab="todo", mod="价格变动", title="价格变动 %s 条待核对：%s" % (r["n"], r["p"]), sub="到亚马逊核对后提交页面价", age=_age(r["t"]), sev=2, level=1, link="#/sku/%s/%s" % (r["site"], r["p"]))
+                add(tab="todo", mod="价格变动", title="价格变动 %s 条待核对：%s" % (r["n"], r["p"]), sub="到亚马逊核对后提交页面价", age=_age(r["t"]), sev=2, level=1, link="#/lp")
         FEE = {"op": ("op", "待运营校对"), "case": ("op", "待运营开 CASE"), "plan": ("pm", "待企划确认"), "fix": ("pm", "待 ERP 修改 · 企划督促"),
                "shop_case": ("shop", "待店长确认开 CASE"), "shop": ("shop", "待店长关闭")}
         for r in db.safe("SELECT id, site, parentsku, child_sku, status, impact30, status_at FROM t_fee_issue WHERE status IN ('op','case','plan','fix','shop_case','shop')", table="t_fee_issue"):
             p = str(r["parentsku"] or "").upper()
             d, cn = FEE[r["status"]]
             if scope.visible(u, r["site"], p) and mine(r["site"], p, d):
-                add(tab="review" if d == "shop" else "todo", mod="费用问题单", title="%s：%s" % (cn, r["child_sku"] or p), sub="30 天影响 $%.0f" % f(r["impact30"]), age=_age(r["status_at"]), sev=2, level=1, link="#/sku/%s/%s" % (r["site"], p))
+                add(tab="review" if d == "shop" else "todo", mod="费用问题单", title="%s：%s" % (cn, r["child_sku"] or p), sub="30 天影响 $%.0f" % f(r["impact30"]), age=_age(r["status_at"]), sev=2, level=1, link="#/feecheck")
         PK = {"pending": "pm", "shop_dispatch": "shop", "op_case": "op"}
         for r in db.safe("SELECT upper(parentsku) AS p, stage, count(*) AS n, min(opened_at) AS t FROM t_pack_task WHERE status='open' GROUP BY 1,2", table="t_pack_task"):
             d = PK.get(r["stage"], "pm")
             hit = [k for k in scope.pairs() if k[1] == r["p"] and scope.visible(u, *k) and mine(k[0], k[1], d)]
             if hit:
-                add(tab="todo" if d != "shop" else "review", mod="包装", title="包装任务 %s 个：%s" % (r["n"], r["p"]), sub="阶段：%s" % r["stage"], age=_age(r["t"]), sev=1, level=1, link="#/sku/%s/%s" % (hit[0][0], r["p"]))
+                add(tab="todo" if d != "shop" else "review", mod="包装", title="包装任务 %s 个：%s" % (r["n"], r["p"]), sub="阶段：%s" % r["stage"], age=_age(r["t"]), sev=1, level=1, link="#/plc")
         for r in db.safe("SELECT id, keyword, title, status, assignee, created_by FROM t_mro_signal WHERE status IN ('pending_mgr','in_progress','open') ORDER BY id DESC LIMIT 100", table="t_mro_signal"):
             if r["status"] == "pending_mgr" and u["role"] in ("admin", "manager"):
-                add(tab="review", mod="市场信号", title="市场信号待审核：%s" % (r["keyword"] or ""), sub=r["title"] or "", age=0, sev=2, level=1, link="#/risk")
+                add(tab="review", mod="市场信号", title="市场信号待审核：%s" % (r["keyword"] or ""), sub=r["title"] or "", age=0, sev=2, level=1, link="#/mro")
             elif r["status"] != "pending_mgr" and any(n in str(r["assignee"] or "") for n in me):
-                add(tab="todo", mod="市场信号", title="市场信号待落实：%s" % (r["keyword"] or ""), sub=r["title"] or "", age=0, sev=2, level=1, link="#/risk")
+                add(tab="todo", mod="市场信号", title="市场信号待落实：%s" % (r["keyword"] or ""), sub=r["title"] or "", age=0, sev=2, level=1, link="#/mro")
         rk = {str(i): s for i, s in rustcore.rank([(i, it["sev"], it["level"], it["age"], 0) for i, it in enumerate(items)])}
         for i, it in enumerate(items):
             it["score"] = rk.get(str(i), 0)
@@ -576,6 +520,5 @@ def system(u):
     except Exception as e:  # noqa: BLE001
         ok = str(e)
     _, src = C.ensure_config()
-    return {"db": ok, "data_date": str(data_date()), "rust": rustcore.status(), "allow_write": bool(s.get("allow_write")), "port": s.get("port"),
-            "config": src, "pairs": len(scope.pairs()), "user": {k: (sorted(v) if isinstance(v, set) else v) for k, v in u.items()},
-            "demo_patches": len(_patches())}
+    return {"db": ok, "data_date": str(data_date()), "rust": rustcore.status(), "port": s.get("port"),
+            "config": src, "pairs": len(scope.pairs()), "user": {k: (sorted(v) if isinstance(v, set) else v) for k, v in u.items()}}
