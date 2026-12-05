@@ -1,7 +1,14 @@
 @echo off
-chcp 65001 >nul
+setlocal
 cd /d "%~dp0"
-echo 从 GitHub 拉取最新 lewei-vh（不会改动 config.json / lewei.json / data）
-git pull --rebase origin main || (echo [错误] 拉取失败 & pause & exit /b 1)
-echo OK：已是最新。双击 start.bat 启动（运行中的话先 stop.bat）。
+echo Pulling latest lewei-vh from GitHub (config.json / lewei.json / data are not touched)...
+git pull --rebase origin main
+if errorlevel 1 (
+  echo [ERROR] git pull failed.
+  pause
+  exit /b 1
+)
+rem re-checkout .bat files so they get CRLF line endings
+git checkout -- *.bat >nul 2>nul
+echo OK - up to date. Run stop.bat if it is running, then start.bat.
 pause

@@ -44,6 +44,7 @@ git remote get-url origin >nul 2>nul && git remote set-url origin "%REPO%" || gi
 
 echo [3/5] 提交改动
 git add -A
+git add --renormalize . >nul 2>nul
 git diff --cached --name-only | findstr /i /r "config\.json$ lewei\.json$" >nul && (echo [错误] 检测到敏感文件进入提交，已停止。 & git reset -q & pause & exit /b 1)
 git diff --cached --quiet
 if errorlevel 1 (
